@@ -4,9 +4,9 @@ Date: 2026-07-16
 
 ## 1. Objective
 
-Create a reproducible, reviewable OpenWrt fork for the Xiaomi BE7000 without changing or rebooting the only production router during the first iteration.
+Create a deterministic, reviewable OpenWrt fork for the Xiaomi BE7000 without changing or rebooting the only production router during the first iteration. Reproducibility is claimed only after two independent clean builds produce byte-identical subjects.
 
-The fork will be based on current `openwrt/openwrt` `main`. The experimental `kravasuper/openwrt` branch and PR `openwrt/openwrt#20604` are sources of individual patches and evidence, not trusted firmware bases.
+The fork will be based on current `openwrt/openwrt` `main`. PR `openwrt/openwrt#20604`, the experimental `kravasuper/openwrt` branch, Linux mailing-list series and public DD-WRT sources are evidence or patch quarries, not trusted firmware bases.
 
 The first iteration produces build artifacts and verification reports only. It does not authorize UART attachment, TFTP boot, NAND writes, `sysupgrade`, MIBIB edits, bootloader updates, or changes to the production router.
 
@@ -30,28 +30,29 @@ Development happens on a dedicated `codex/be7000-port` branch. The fork's `main`
 
 BE7000 support will be split into reviewable commits with narrow responsibilities:
 
-1. board DTS, GPIO, LEDs, MAC and network mapping;
-2. NAND and UBI description;
-3. QCA8084/XPCS/clock and Ethernet initialization;
-4. integrated IPQ9574 ath11k support and firmware packaging;
-5. external QCN9224 ath12k firmware, board data and PCIe initialization;
-6. deterministic ath12k-before-ath11k initialization if still required;
-7. image profile and compressed ZSTD initramfs;
-8. upgrade validation and recovery guards.
+1. board DTS, GPIO, MAC and provisional network mapping;
+2. runtime SMEM/NAND discovery and a BE7000-specific read-only MTD probe mode;
+3. minimal QCA8084/QXGMII Ethernet topology without speculative clock, LED or EEE workarounds;
+4. the complete relevant Linux v2 IPQ9574 WCSS/ath11k series, including bindings, adapted to OpenWrt's 6.18 backports;
+5. integrated-radio firmware packaging and revision-specific calibration validation;
+6. external radio support using the current ath12k driver first, followed only by overrides justified by captured QMI/UART failures;
+7. an initramfs-only device profile and pinned Linux build pipeline;
+8. DTS/schema, provenance, SBOM and two-build reproducibility verification.
 
-Changes from experimental branches are cherry-picked only when they are independently understood. Otherwise they are reimplemented against current upstream interfaces with a source reference in the commit message.
+Changes from experimental branches are cherry-picked only when they are independently understood and scoped to this board. Otherwise they are reimplemented against current upstream interfaces with authorship, license and source references preserved. In particular, the kravasuper ath11k IOMMU patch is not imported: it mixes OpenWrt's compatibility revert with Linux 6.18 error-pointer semantics. Ath12k fixed-memory, board-ID, radio-count, DBR and QRTR overrides are separate hypotheses, not one baseline patch set.
 
 ## 4. Build outputs
 
-The build runs in a pinned Linux environment rather than directly on macOS. It produces:
+The build runs in a pinned Linux environment rather than directly on macOS. The first iteration produces:
 
-- compressed `initramfs-uImage.itb` for future RAM-only TFTP testing;
-- `sysupgrade.bin` as a diagnostic artifact, clearly marked unsafe for installation;
-- package and kernel manifests;
+- exactly one `openwrt-qualcommbe-ipq95xx-xiaomi_be7000-initramfs-uImage.itb` for a future spare-router RAM test;
+- the package manifest, `profiles.json` and CycloneDX SBOM;
 - `sha256` checksums;
 - upstream and patch commit identifiers;
 - DTS and image metadata inspection reports;
-- build logs sufficient to reproduce the artifacts.
+- build logs and material provenance sufficient to repeat the build.
+
+The BE7000 profile sets `IMAGES :=`. The artifact gate rejects every BE7000 `sysupgrade`, factory, UBI or rootfs image. A warning file is not treated as a safety control; the flashable capability is absent.
 
 No artifact is called a release until the hardware gates in this document pass.
 
@@ -67,7 +68,8 @@ Read-only inspection established:
 - redundant early boot components and `BOOTCONFIG`/`BOOTCONFIG1`;
 - no visible second firmware partition such as `rootfs_1`;
 - boot flags remain in `APPSBLENV`, but the installed `fw_printenv` configuration reports `Bad CRC`;
-- the running Wi-Fi firmware identifies the external radio as QCN9224;
+- UBI on `rootfs` contains `kernel`, `rootfs` and `rootfs_data` volumes;
+- QWRT identifies the external radio/firmware namespace as `QCN9224_PCI2`, while Linux ath12k evidence enumerates PCI `17cb:1109` as `QCN9274 hw2.0`; retail chip naming is recorded separately rather than conflated with the driver identity;
 - the current Qualcomm NSS/PPE/ECM acceleration and both radios are operational.
 
 Consequences:
@@ -79,7 +81,7 @@ Consequences:
 
 ## 6. UART model
 
-The BE7000 debug UART uses 1.8 V logic and 115200 8N1.
+Community evidence for the BE7000 debug UART is 1.8 V logic and 115200 8N1. The voltage has not been measured on the production unit and is not treated as a vendor-guaranteed specification.
 
 UART is a console, not a NAND programmer. With an intact U-Boot it can:
 
@@ -91,9 +93,9 @@ UART is a console, not a NAND programmer. With an intact U-Boot it can:
 
 UART cannot recover erased or corrupted SBL, MIBIB, U-Boot/APPSBL, or sufficiently damaged NAND metadata by itself. Those failures require an external NAND programmer, JTAG/ISP access, or board replacement.
 
-The photographed USB–TTL adapter exposes 3.3/5 V selection and is not approved for direct connection. Future serial work requires either a genuine 1.8 V USB–UART interface or a verified 1.8 V bidirectional level translator. The router must be powered by its own supply; UART VCC must never be connected.
+The photographed USB–TTL adapter exposes 3.3/5 V selection and is not approved for direct connection. Future serial work requires either a genuine fixed 1.8 V USB–UART interface or a verified fixed-direction dual-supply level translator. The router must be powered by its own supply; UART VCC must never be connected.
 
-Any first UART use is passive receive-only: common ground and router TX to adapter RX. Adapter TX remains disconnected until voltage levels, pinout and passive logs are verified.
+Any first UART use is passive receive-only after measuring router TX idle voltage with a high-impedance meter or scope and checking the receiver's VIH specification. Common ground is connected first, router TX goes to adapter RX, and adapter TX remains disconnected until voltage levels, pinout and passive logs are verified.
 
 ## 7. Recovery hierarchy
 
@@ -109,7 +111,7 @@ Recovery: fix the source or build configuration. The router is unaffected.
 
 Examples: kernel panic, Ethernet absent, Wi-Fi absent, incorrect driver order, device tree hang after a RAM-only TFTP boot.
 
-Required intact layer: U-Boot and NAND remain untouched.
+Required intact layer: U-Boot and NAND remain untouched. A RAM boot counts as R1 only when the kernel enforces read-only MTD, partitioned-master write access is disabled, UBI is not attached, and no MTD/UBI filesystem is mounted.
 
 Recovery: power-cycle the router and boot the existing QWRT. Capture the UART log and fix the build. No NAND recovery is needed.
 
@@ -144,7 +146,7 @@ No automated recovery script may write MIBIB, bootloader, ART, LICENSE, TRAINING
 
 ### R4 — boot environment or slot-selection failure
 
-Examples: invalid APPSBLENV CRC, wrong boot flags, inconsistent `BOOTCONFIG` data.
+Examples: a proven invalid APPSBLENV CRC, wrong boot flags, inconsistent `BOOTCONFIG` data. A userspace `Bad CRC` message may also mean that the tool has the wrong environment layout or that U-Boot is using compiled defaults; it is evidence to investigate, not proof of corruption and not permission to repair anything.
 
 Required intact layer: U-Boot console.
 
@@ -170,7 +172,7 @@ Before the first hardware boot or write test on any BE7000, collect and store of
 
 Backups may contain calibration data, MAC addresses, identifiers and credentials. They stay encrypted outside Git and are never published with the firmware fork.
 
-A backup is not considered valid until its size matches the MTD inventory, checksums are recorded, and it can be parsed or mounted where applicable. A restore procedure is not considered valid until rehearsed on a spare router.
+A backup is not considered valid until its size matches the MTD inventory, checksums are recorded, raw/OOB/bad-block and logical UBI captures are distinguished, NAND geometry/ECC and tool versions are recorded, and each format can be parsed where applicable. A restore procedure is not considered valid until rehearsed on the same spare router; per-device ART/calibration is never transplanted to another unit.
 
 ## 9. Upgrade safety requirements
 
@@ -186,37 +188,46 @@ The future installer or `sysupgrade` implementation must fail closed. It must:
 - preserve configuration only after an explicit compatibility test;
 - mark boot success only after LAN, root filesystem and watchdog health checks pass.
 
+In OpenWrt's current validator, `platform_check_image` must return `74` to make an invalid image non-forceable; `return 1` can be bypassed with `sysupgrade -F`. A BE7000 `platform_do_upgrade` defense must terminate the stage2 shell (`exit 74`) because the caller ignores a normal function return. These are defense-in-depth only: they cannot protect the first transition performed by QWRT's existing upgrade code, which is why the first iteration emits no flashable image.
+
 True A/B installation is a later design. It requires a verified dual-rootfs partition layout, bootloader-controlled slot selection and a tested rollback path. It will not be simulated on the current single-rootfs QWRT layout by repartitioning the production router.
 
 ## 10. Test gates
 
 ### Gate A — source and build
 
-- clean reproducible build from pinned commits;
+- two byte-identical clean builds from pinned commits in independent empty Linux volumes, without shared ccache;
+- package signing is disabled for the diagnostic build or a fixed external signing key is declared as an immutable input;
+- downloads occur in a networked phase and compilation/verification succeeds with container networking disabled;
 - no untracked binary firmware without provenance;
-- DTS compilation and applicable schema checks pass;
-- compressed initramfs fits the known U-Boot load constraints;
+- DTS compilation, `dtbs_check` and applicable bindings pass;
+- the FIT contains a gzip-compressed kernel with a ZSTD-compressed embedded initramfs;
+- exactly one BE7000 initramfs FIT and zero flashable BE7000 images are emitted;
+- compressed size is reported against a provisional project policy; actual U-Boot load/decompression constraints remain unproven until Gate B;
 - image metadata and checksums are generated;
+- `profiles.json`, package manifest, CycloneDX SBOM and material provenance are generated;
 - patch series is reviewable and rebaseable.
 
 ### Gate B — spare-router preparation
 
-- exact hardware revision recorded;
+- exact SKU/PCB evidence, `cpu_type`, stock compatible, NAND ID/geometry, PHY addresses and port topology recorded;
 - complete verified NAND backup exists;
 - genuine 1.8 V passive UART capture works;
 - U-Boot console access and TFTP are verified;
 - the vendor/QWRT recovery path is rehearsed without altering boot partitions;
 - U-Boot can fetch a checksum-verified file from the TFTP server;
+- `bdinfo`, `loadaddr`, `bootm_low`, `bootm_size`, relocation and decompression ranges prove the image has no memory overlap;
 - a pinned recovery initramfs is retained once the first RAM-only build completes Gate C successfully.
 
 ### Gate C — RAM-only hardware validation
 
 - ten cold boots without NAND writes;
+- all exposed MTD devices report read-only, `MTD_PARTITIONED_MASTER` is disabled, no UBI device is attached, and no MTD/UBI filesystem is mounted;
 - all physical ports pass traffic at supported 100/1000/2500 rates;
 - WAN DHCP and IPv6 work;
 - no FCS/CRC errors under sustained load;
 - 2.4 GHz and 5 GHz radios initialize repeatedly;
-- QCN9224 board data and calibration load correctly;
+- the external PCI identity, board ID, firmware/BDF lookup and both revision-specific calibration ranges load correctly;
 - WPA2/WPA3, 160 MHz and representative clients work;
 - thermal, reboot and watchdog behavior are acceptable;
 - routing/NAT performance is compared with QWRT NSS/PPE/ECM.
@@ -239,7 +250,7 @@ Included:
 - dedicated development branch;
 - current-upstream patch analysis and porting;
 - pinned Linux build environment;
-- reproducible initramfs and diagnostic sysupgrade artifacts;
+- deterministic initramfs-only output followed by two-build reproducibility proof;
 - static verification, manifests and documentation;
 - read-only production hardware inventory already collected.
 
@@ -251,10 +262,11 @@ Excluded:
 - any NAND write;
 - MIBIB/bootloader modification;
 - claiming working Ethernet or Wi-Fi without spare-router evidence;
+- generating or publishing any BE7000 sysupgrade, factory, UBI or rootfs image in the first iteration;
 - publishing device-specific calibration or backup data.
 
 ## 12. Success criteria
 
-The first iteration succeeds when a fresh Linux builder can reproduce the BE7000 initramfs and diagnostic sysupgrade artifacts from documented commits, all static gates pass, recovery prerequisites are documented, and no state on the production router has changed.
+The first iteration succeeds when two fresh Linux build roots produce byte-identical BE7000 initramfs, manifest, profile and SBOM subjects from documented inputs; all static gates pass; no flashable BE7000 image exists; recovery prerequisites are documented; and no state on the production router has changed.
 
-The project then pauses at the hardware gate until a spare BE7000 is available or the user separately approves a passive 1.8 V UART/recovery rehearsal.
+The project then pauses at the hardware gate until a spare BE7000 and verified fixed 1.8 V UART hardware are available for a passive-console and recovery rehearsal.

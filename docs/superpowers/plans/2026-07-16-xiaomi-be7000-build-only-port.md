@@ -1,40 +1,62 @@
-# Xiaomi BE7000 Build-Only OpenWrt Port Implementation Plan
+# Xiaomi BE7000 Initramfs-Only OpenWrt Port Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Produce reproducible OpenWrt `main` artifacts for Xiaomi BE7000 while making it structurally impossible to install them on the only production router during this iteration.
+**Goal:** Produce a reproducible, source-audited OpenWrt `main` initramfs for Xiaomi BE7000 while emitting no image that can be flashed to the only production router.
 
-**Architecture:** Keep `openwrt/openwrt` `main` as the base, use PR `#20604` only for the five-file board skeleton, and port individually reviewed Ethernet/Wi-Fi patches from `kravasuper/xiaomi_be7000`. Build inside a pinned Debian container, generate a ZSTD initramfs plus a diagnostic sysupgrade image, run source and artifact guards, and stop before all hardware actions.
+**Architecture:** Start from the locked upstream commit, reduce PR `#20604` to a board/DTS skeleton, and make the BE7000 profile emit exactly one FIT containing a gzip-compressed kernel with an embedded ZSTD initramfs. Add device-specific kernel barriers that expose SMEM NAND partitions read-only and reject every UBI attach, then port wired networking and each radio from primary or independently verified sources. Build twice from committed source in fresh pinned Linux volumes, offline after downloads, and stop before UART, TFTP, reboot, or NAND access.
 
-**Tech Stack:** OpenWrt `main`, Linux 6.18, Qualcomm IPQ9574/IPQ9554, ath11k, ath12k, QCA8084, U-Boot FIT, POSIX shell, Docker Desktop, Debian Trixie snapshot, Git/GitHub.
+**Tech Stack:** OpenWrt `main`, Linux 6.18, Qualcomm IPQ9554/IPQ9574, QCA8084/QXGMII, ath11k, ath12k, U-Boot FIT, POSIX shell, Docker/BuildKit, Debian Trixie snapshot, GitHub Actions.
 
 ---
 
-## Locked evidence and safety boundary
+## Locked facts and non-negotiable boundary
 
-| Item | Locked value / conclusion |
+| Item | Locked value or conclusion |
 |---|---|
 | Upstream base | `9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf` |
 | PR skeleton | `3cfe47ed294c18498dbb70e903e8910350b8a1d3` from [openwrt/openwrt#20604](https://github.com/openwrt/openwrt/pull/20604) |
-| Experimental source | `790d036a178c0f695c2f60d490d194091b35e595` on `kravasuper/xiaomi_be7000` |
-| PR state on 2026-07-16 | Open draft; build checks pass, formalities fail; PR claims only NAND and serial; both Wi-Fi nodes are disabled in its DTS |
-| Production flash inventory | One visible 80 MiB `rootfs` plus 28 MiB `overlay`; no visible `rootfs_1` |
-| External radio | Production QWRT identifies QCN9224; upstream ath12k firmware path is `QCN9274/hw2.0` |
-| Recovery | 1.8 V UART plus intact U-Boot can support TFTP initramfs recovery, but UART cannot repair a damaged early boot chain or MIBIB |
-| Build OS | `debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd` |
-| Debian snapshot | `20260713T000000Z` for Debian and Debian Security |
-| QCN9224 BDF source | Commit `f6128066e7496aa0fb4beb32355c26b95d2d2381`, blob `89523b1950c93ea4d41a38498fb781d630d94e51`, SHA-256 `82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4` |
-| Initramfs size policy | Fail static verification above 24 MiB; this is a conservative project gate, not a proven U-Boot limit |
+| Experimental cross-check | `790d036a178c0f695c2f60d490d194091b35e595` from `kravasuper/xiaomi_be7000` |
+| Production software | QWRT R25.11.11, QSDK 12.5, Linux 5.4.213 |
+| Production NAND | 128 MiB; one visible 80 MiB `rootfs`, 28 MiB `overlay`, no visible `rootfs_1` |
+| SoC terminology | Retail device reports IPQ9554; Linux reuses the IPQ9574 family support and DTS base; BE7000 has no PCS1/UNIPHY1 |
+| External radio terminology | QWRT calls it QCN9224; Linux PCI `17cb:1109` uses the ath12k `QCN9274/hw2.0` namespace |
+| External BDF candidate | commit `f6128066e7496aa0fb4beb32355c26b95d2d2381`, blob `89523b1950c93ea4d41a38498fb781d630d94e51`, 227040 bytes, SHA-256 `82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4` |
+| UART evidence | Community evidence says 1.8 V, 115200 8N1; it remains unverified on this unit |
+| Build container | `debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd` |
+| Debian snapshot | `20260713T000000Z` |
+| First output | Exactly `openwrt-qualcommbe-ipq95xx-xiaomi_be7000-initramfs-uImage.itb`; no sysupgrade, factory, UBI, rootfs, installer, or release |
+| Size | 24 MiB is only a provisional reporting threshold; Gate B must prove U-Boot load, relocation, and decompression ranges |
 
-Explicit exclusions for every task in this plan:
+The following are excluded from every task:
 
-- Do not connect UART, reboot `home.router`, TFTP boot, run `sysupgrade`, write NAND, edit MIBIB, change boot variables, or change router configuration.
-- Do not merge `kravasuper/xiaomi_be7000` or change `main`; port only the named files/hunks to `codex/be7000-port`.
-- Do not add `rootfs_1`, `ubiformat`, `nand_do_upgrade`, `fw_setenv`, `fw_printenv`, `Device/UbiFit`, `factory.ubi`, boot-success writers, NFC packages, automatic Wi-Fi defaults, packet-steering/SMP tuning, or global `CPU_TYPE:=cortex-a73`.
-- Do not publish ART, calibration dumps, MAC addresses, NAND backups, secrets, or any binary copied from the production router.
-- Do not claim working LAN, WAN, 2.4 GHz, 5 GHz, 160 MHz, recovery, or installability without the spare-router gates in the design document.
+- no connection to UART, reboot of `home.router`, TFTP boot, NAND/UBI write, `sysupgrade`, MIBIB edit, environment edit, or router setting change;
+- no `rootfs_1`, `Device/UbiFit`, `sysupgrade.bin`, `factory.bin`, `factory.ubi`, `nand_do_upgrade`, `ubiformat`, `fw_setenv`, boot-success writer, NFC package, or production calibration dump;
+- no wholesale merge from `kravasuper`, no QSDK/NSS subtree, and no full DD-WRT DTS copy;
+- no claim that LAN, WAN, Wi-Fi, 160 MHz, recovery, or installation works until the corresponding spare-router gate passes;
+- no firmware release or BDF redistribution until its license/provenance is resolved.
 
-## Task 1: Lock provenance and add source safety guards
+## File responsibility map
+
+| Path | Responsibility |
+|---|---|
+| `docs/be7000/source-lock.md` | Immutable source, firmware, feed, license, and decision ledger |
+| `docs/be7000/build-verification.md` | Exact build and reproducibility results; hardware fields remain `not tested` |
+| `tools/be7000/verify-source.sh` | Static source/profile/forbidden-capability gate |
+| `tools/be7000/verify-artifacts.sh` | FIT/FDT/output-count/SBOM/manifest gate |
+| `tools/be7000/build.sh` | Host orchestration and fresh-volume lifecycle |
+| `tools/be7000/in-container-build.sh` | Pinned fetch and offline compile phases |
+| `tools/be7000/Dockerfile` | Immutable arm64 Linux build environment |
+| `configs/xiaomi_be7000_initramfs_defconfig` | Minimal deterministic initramfs configuration |
+| `feeds.conf.be7000` | Immutable feed commits |
+| `target/linux/qualcommbe/dts/ipq9574-be7000.dts` | Board hardware description only |
+| `target/linux/qualcommbe/image/ipq95xx.mk` | Initramfs-only device profile |
+| `target/linux/qualcommbe/patches-6.18/0800-*` | Diagnostic NAND read-only and UBI attach barriers |
+| `target/linux/qualcommbe/patches-6.18/07xx-*` | Individually reviewed WCSS/remoteproc dependencies |
+| `package/kernel/mac80211/patches/ath11k/95x-*` | Complete relevant Linux v2 ath11k series, adapted to OpenWrt |
+| `package/firmware/{ath11k-firmware,ipq-wifi}/Makefile` | Pinned radio firmware/BDF packaging |
+
+## Task 1: Lock evidence and make unsafe source states fail first
 
 **Files:**
 
@@ -42,74 +64,106 @@ Explicit exclusions for every task in this plan:
 - Create: `tools/be7000/verify-source.sh`
 - Modify: `.gitignore`
 
-- [ ] **Step 1: Confirm the branch and exact source objects**
+- [ ] **Step 1: Prove the local Git objects exist**
 
 Run:
 
 ```bash
 git status --short --branch
-git rev-parse upstream/main upstream/pr-20604 kravasuper/xiaomi_be7000
+git cat-file -e 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf^{commit}
+git cat-file -e 3cfe47ed294c18498dbb70e903e8910350b8a1d3^{commit}
+git cat-file -e 790d036a178c0f695c2f60d490d194091b35e595^{commit}
 git merge-base --is-ancestor 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf HEAD
 git remote get-url origin
 git remote get-url upstream
 git remote get-url kravasuper
 ```
 
-Expected: branch `codex/be7000-port`; the three object IDs match the table; the ancestry command exits 0; remotes resolve to `gentslava/openwrt`, `openwrt/openwrt`, and `kravasuper/openwrt` respectively.
+Expected: branch `codex/be7000-port`; all object/ancestry checks exit 0. Do not require a mutable remote ref to still point at a locked object.
 
-- [ ] **Step 2: Write the provenance ledger**
+- [ ] **Step 2: Write the evidence ledger**
 
-Record in `docs/be7000/source-lock.md`:
-
-- all three Git object IDs and URLs;
-- the BDF URL, Git blob ID, byte length `227040`, and SHA-256;
-- the Debian image digest and snapshot date;
-- the five feed commits from Task 7;
-- a table mapping every imported patch to its original ref and whether it is copied unchanged or manually rebased;
-- a statement that binaries in `bin/` and `artifacts/be7000/` are outputs, not releases.
-
-- [ ] **Step 3: Add a failing full-policy guard before the board exists**
-
-Implement `tools/be7000/verify-source.sh` with `set -eu`. It must support:
+Record the exact table above plus these primary-source series:
 
 ```text
-verify-source.sh --preflight
-verify-source.sh --full
+ath11k IPQ9574 v2 cover:
+https://lore.kernel.org/ath11k/20260109044457.3074510-1-mr.nuke.me@gmail.com/
+
+IPQ9574 remoteproc v2 cover:
+https://lore.kernel.org/linux-remoteproc/20260109043352.3072933-1-mr.nuke.me@gmail.com/
+
+Qualcomm SMEM partition binding:
+https://www.kernel.org/doc/Documentation/devicetree/bindings/mtd/partitions/qcom,smem-part.yaml
+
+DD-WRT r65639 DTS cross-check only:
+https://svn.dd-wrt.com/export/65639/src/linux/universal/linux-6.12-nss/arch/arm64/boot/dts/qcom/ipq9574-be7000.dts
 ```
 
-`--preflight` verifies locked refs/remotes and confirms the current branch descends from the locked upstream base. `--full` additionally:
+For every mail in both Linux series, record Message-ID, downloaded patch SHA-256, upstream status, dependencies, local patch path, and deviations. Record that the WCSS series is review-stage and cannot be treated as merged upstream evidence. Record BDF license as `NOASSERTION` until redistribution rights are proven.
 
-- requires the BE7000 DTS, image profile, both caldata scripts, integrated/external radio patches, and explicit platform upgrade refusal;
-- rejects newly added lines containing these patterns within BE7000 device/build/upgrade changes: `rootfs_1`, `ubiformat`, `nand_do_upgrade`, `fw_setenv`, `fw_printenv`, `factory.ubi`, `Device/UbiFit`, `mtd write`, and `bootargs.*rootfs`; existing unrelated lines and documentation are outside this scan;
-- rejects modifications to `include/target.mk` and any NFC or automatic Wi-Fi-default files in the BE7000 diff;
-- verifies the BDF URL contains the pinned commit and its `HASH:=` is the locked SHA-256;
-- prints each failed invariant to stderr and returns non-zero.
+- [ ] **Step 3: Add a deliberately failing source guard**
 
-Run:
+Implement `tools/be7000/verify-source.sh` with `set -eu`, `--preflight`, and `--full`. Use this core structure:
+
+```sh
+#!/bin/sh
+set -eu
+
+die() { printf 'BE7000 source gate: %s\n' "$*" >&2; exit 1; }
+require_object() { git cat-file -e "$1^{commit}" 2>/dev/null || die "missing object $1"; }
+forbid_tree() {
+    git grep -n -E "$1" -- "$2" >"${TMPDIR:-/tmp}/be7000-forbidden" 2>/dev/null &&
+        die "forbidden capability '$1' found under $2"
+    return 0
+}
+
+require_object 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf
+require_object 3cfe47ed294c18498dbb70e903e8910350b8a1d3
+require_object 790d036a178c0f695c2f60d490d194091b35e595
+git merge-base --is-ancestor 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf HEAD ||
+    die 'HEAD is not based on the locked upstream commit'
+
+[ "${1:---preflight}" = --preflight ] && exit 0
+[ "${1:-}" = --full ] || die 'usage: verify-source.sh --preflight|--full'
+```
+
+Full mode must require the DTS/profile/two NAND barrier patches, require `IMAGES :=`, and reject BE7000 changes containing:
+
+```text
+rootfs_1|Device/UbiFit|sysupgrade\.bin|factory\.(bin|ubi)|nand_do_upgrade
+ubiformat|fw_setenv|fw_printenv|mtd write|bootargs.*rootfs|linux,ubi
+```
+
+It must also reject the kravasuper IOMMU allocator patch name/content, `CONFIG_QCOM_Q6V5_MPD=y`, changes to `include/target.mk`, and BE7000-specific QCA8084 clock/LED/EEE patches until a captured failure justifies each one.
+
+- [ ] **Step 4: Verify the red state**
 
 ```bash
 sh -n tools/be7000/verify-source.sh
 tools/be7000/verify-source.sh --preflight
-tools/be7000/verify-source.sh --full
+! tools/be7000/verify-source.sh --full
 ```
 
-Expected: syntax and preflight pass; full mode fails with explicit missing-BE7000-component messages.
+Expected: syntax and preflight pass; full mode fails because the board/profile/barriers do not exist yet.
 
-- [ ] **Step 4: Ignore generated output**
+- [ ] **Step 5: Ignore generated state and commit**
 
-Add `/artifacts/be7000/` and `/.be7000-build-state/` to `.gitignore`. Do not ignore tracked reports under `docs/be7000/`.
+Add only these generated paths:
 
-- [ ] **Step 5: Commit**
+```gitignore
+/artifacts/be7000/
+/.be7000-build-state/
+```
+
+Then run:
 
 ```bash
 git add .gitignore docs/be7000/source-lock.md tools/be7000/verify-source.sh
 git diff --cached --check
-git commit -m "docs: lock BE7000 sources and safety policy"
+git commit -m "docs: lock BE7000 source and safety invariants"
 ```
 
-Expected: one documentation/guard commit; the worktree is clean.
-
-## Task 2: Import the minimal board skeleton and make upgrade fail closed
+## Task 2: Import the board skeleton with zero flashable outputs
 
 **Files:**
 
@@ -118,333 +172,106 @@ Expected: one documentation/guard commit; the worktree is clean.
 - Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/01_leds`
 - Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/02_network`
 - Modify: `target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh`
+- Create: `tools/be7000/test-upgrade-refusal.sh`
 
-- [ ] **Step 1: Import PR #20604 without committing it**
+- [ ] **Step 1: Import only the PR's five-file skeleton**
 
 ```bash
 git cherry-pick --no-commit 3cfe47ed294c18498dbb70e903e8910350b8a1d3
-git diff --stat
+git diff --name-only
+git restore --source=HEAD -- target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh
 git diff --check
 ```
 
-Expected: exactly the five PR paths above are changed. Resolve drift against current `main`; do not accept any extra file.
+Expected before the restore: only the DTS, profile, two board helpers, and platform script. The PR's NAND upgrade path must not survive the restore.
 
-- [ ] **Step 2: Reduce the image profile to build-only semantics**
+- [ ] **Step 2: Replace the profile with initramfs-only semantics**
 
-In `target/linux/qualcommbe/image/ipq95xx.mk`, keep a `Device/xiaomi_be7000` profile with:
+The entire device stanza must be:
 
 ```make
-$(call Device/FitImage)
-DEVICE_VENDOR := Xiaomi
-DEVICE_MODEL := BE7000
-DEVICE_DTS_CONFIG := config@al02-c6
-SOC := ipq9574
-DEVICE_PACKAGES := -uboot-envtools
+define Device/xiaomi_be7000
+	$(call Device/FitImage)
+	DEVICE_VENDOR := Xiaomi
+	DEVICE_MODEL := BE7000
+	# Provisional until Gate B identifies the exact U-Boot FIT configuration.
+	DEVICE_DTS_CONFIG := config@al02-c6
+	SOC := ipq9574
+	IMAGES :=
+	DEVICE_PACKAGES := -mtd -ubi-utils -uboot-envtools
+endef
+TARGET_DEVICES += xiaomi_be7000
 ```
 
-Keep only the normal `sysupgrade-tar | append-metadata` diagnostic output inherited from `Device/Default`. Remove any UBI factory image, install recipe, rootfs partition selection, and boot-environment dependency.
+Do not add `Device/UbiFit`, `KERNEL_IN_UBI`, `IMAGE_SIZE`, `KERNEL_SIZE`, `KERNEL_INSTALL`, or any `IMAGE/...` recipe.
 
-- [ ] **Step 3: Add an explicit installation refusal**
+- [ ] **Step 3: Add non-forceable defense-in-depth**
 
-In `platform_check_image()` add a `xiaomi,be7000` case that prints:
+Add BE7000 cases while leaving every existing board unchanged:
 
-```text
-Xiaomi BE7000 images from this branch are build-only; installation is disabled.
+```sh
+platform_check_image() {
+	case "$(board_name)" in
+	xiaomi,be7000)
+		echo "Xiaomi BE7000 diagnostic builds are initramfs-only; installation is impossible." >&2
+		return 74
+		;;
+	esac
+	return 0
+}
 ```
 
-and returns 1. Add the same board case at the top of `platform_do_upgrade()` so a forced path also returns 1 before any generic upgrade helper. Leave behavior for existing boards unchanged.
+At the start of `platform_do_upgrade()` add:
 
-Do not copy the PR's `nand_do_upgrade` call. Do not add `fw_*env` to ramfs copy lists.
+```sh
+	case "$(board_name)" in
+	xiaomi,be7000)
+		echo "Xiaomi BE7000 diagnostic builds cannot upgrade NAND." >&2
+		exit 74
+		;;
+	esac
+```
 
-- [ ] **Step 4: Normalize board helpers**
+`return 1` is forbidden: validator status 1 remains forceable, and `do_stage2` ignores a normal function return.
 
-Use `label-mac-device` only after the ART MAC mapping is added in Task 3. For now keep network setup limited to deterministic interface grouping and use upstream LED function/color naming. Verify `01_leds` remains executable.
+- [ ] **Step 4: Test both refusal paths**
 
-- [ ] **Step 5: Exercise the negative guard**
+Create a fixture that supplies `board_name() { echo xiaomi,be7000; }`, sources `platform.sh` with stubbed includes, verifies `platform_check_image` returns 74, and launches `platform_do_upgrade` in a subshell that exits 74. Run:
 
 ```bash
 sh -n target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh
-sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/01_leds
-sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/02_network
-tools/be7000/verify-source.sh --full
+sh -n tools/be7000/test-upgrade-refusal.sh
+tools/be7000/test-upgrade-refusal.sh
 ```
 
-Expected: shell syntax passes. Full mode still fails only for the Wi-Fi/caldata components not yet implemented; it must pass the upgrade-refusal and forbidden-pattern checks.
+Expected: both tests pass; replacing `return 74` or `exit 74` with `return 1` makes the fixture fail.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit the skeleton**
 
 ```bash
-git add target/linux/qualcommbe
-git diff --cached --check
-git commit -m "qualcommbe: add fail-closed Xiaomi BE7000 skeleton"
-```
-
-## Task 3: Port Ethernet, LEDs, partitions, and factory MAC wiring
-
-**Files:**
-
-- Modify: `target/linux/qualcommbe/dts/ipq9574-be7000.dts`
-- Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/01_leds`
-- Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/02_network`
-- Create: `target/linux/qualcommbe/patches-6.18/0362-clk-qcom-nsscc-qca8k-keep-QCA8084-AHB-clocks-on.patch`
-- Create: `target/linux/qualcommbe/patches-6.18/0701-net-phy-qca808x-enable-qca8084-leds.patch`
-- Create: `target/linux/qualcommbe/patches-6.18/0707-net-phy-qca808x-disable-EEE-on-QCA8084-QXGMII.patch`
-
-- [ ] **Step 1: Port only the selected QCA8084 fixes**
-
-Use these files from `kravasuper/xiaomi_be7000` as source:
-
-```text
-target/linux/qualcommbe/patches-6.18/0356-clk-qcom-nsscc-qca8k-keep-QCA8084-AHB-clocks-on.patch
-target/linux/qualcommbe/patches-6.18/0701-net-phy-qca808x-enable-qca8084-leds.patch
-target/linux/qualcommbe/patches-6.18/0707-net-phy-qca808x-disable-EEE-on-QCA8084-QXGMII.patch
-```
-
-Rebase the first patch as `0362-...` because current upstream already owns patch number 0356. Copy 0701 and 0707 only after confirming their context against kernel 6.18. Do not port kravasuper's modified `0342` NAPI budgets or the removed XPCS lookup experiment.
-
-- [ ] **Step 2: Port the board's wired topology**
-
-From the experimental final DTS, manually port only:
-
-- QCA8084/QXGMII nodes and clocks needed by this board;
-- MDIO/PHY mapping and Ethernet aliases;
-- WAN on physical port 1 and LAN on physical ports 2, 3, and 4;
-- status LEDs and keys;
-- NAND/UBI layout description that matches the already inventoried 128 MiB hardware without inventing `rootfs_1`;
-- ART nvmem cells and per-interface MAC references.
-
-Keep `bootargs` free of a rootfs partition override. Preserve the production calibration partition as read-only in DTS.
-
-- [ ] **Step 3: Make board.d mapping explicit**
-
-In `02_network`, emit one WAN interface and the three LAN interfaces matching the DTS labels. Set the label MAC only from an ART nvmem-backed interface; never hardcode or derive a published MAC address.
-
-- [ ] **Step 4: Run source-only patch and DTS invariants**
-
-The pinned Linux builder is introduced in Task 7, so do not attempt a native macOS OpenWrt build here. Inspect the imported patches and DTS before committing:
-
-```bash
+! tools/be7000/verify-source.sh --full
 git diff --check
-test -f target/linux/qualcommbe/patches-6.18/0362-clk-qcom-nsscc-qca8k-keep-QCA8084-AHB-clocks-on.patch
-test -f target/linux/qualcommbe/patches-6.18/0701-net-phy-qca808x-enable-qca8084-leds.patch
-test -f target/linux/qualcommbe/patches-6.18/0707-net-phy-qca808x-disable-EEE-on-QCA8084-QXGMII.patch
-! git diff 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf -- include/target.mk | grep -q .
-! grep -Eq 'rootfs_1|bootargs.*rootfs' target/linux/qualcommbe/dts/ipq9574-be7000.dts
+git add target/linux/qualcommbe tools/be7000/test-upgrade-refusal.sh
+git commit -m "qualcommbe: add initramfs-only Xiaomi BE7000 skeleton"
 ```
 
-Expected: patch order is explicit, the global target CPU file is untouched, and the DTS has no forbidden root override. Actual patch application and DTS compilation are mandatory in Task 8's clean container build.
+Expected: full guard still fails only for missing diagnostic NAND barriers and later hardware components.
 
-- [ ] **Step 5: Re-run guards and commit**
-
-```bash
-tools/be7000/verify-source.sh --full
-git diff --check
-git add target/linux/qualcommbe
-git commit -m "qualcommbe: wire BE7000 Ethernet and factory data"
-```
-
-Expected: full guard still fails only for missing radio support.
-
-## Task 4: Add integrated IPQ9574 ath11k support
-
-**Files:**
-
-- Create: `package/kernel/mac80211/patches/ath11k/950-wifi-ath11k-add-ipq9574-support.patch`
-- Create: `package/kernel/mac80211/patches/ath11k/951-wifi-ath11k-use-iommu-paging-domain-allocator.patch`
-- Create: `package/kernel/mac80211/patches/ath11k/952-wifi-ath11k-drop-pcie-pme-capability-for-ipq9574.patch`
-- Create: `target/linux/qualcommbe/patches-6.18/0702-dt-bindings-clk-qcom-ipq9574-add-wcss-q6-clocks.patch`
-- Create: `target/linux/qualcommbe/patches-6.18/0703-clk-qcom-gcc-ipq9574-add-wcss-q6-clocks.patch`
-- Create: `target/linux/qualcommbe/patches-6.18/0704-remoteproc-qcom-q6v5-wcss-add-ipq9574-support.patch`
-- Modify: `package/firmware/ath11k-firmware/Makefile`
-- Modify: `package/kernel/mac80211/ath.mk`
-- Modify: `package/kernel/linux/modules/netsupport.mk`
-- Modify: `target/linux/qualcommbe/config-6.18`
-- Create: `target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata`
-
-- [ ] **Step 1: Import the six isolated driver/kernel patches**
-
-Restore the exact named files from `kravasuper/xiaomi_be7000`, then inspect every hunk against current upstream. The accepted functionality is limited to IPQ9574 WCSS clocks/remoteproc, the IPQ9574 ath11k hardware definition, IOMMU paging allocation, and the IPQ9574 PME quirk.
-
-```bash
-git diff --check
-make target/linux/prepare QUILT=1 V=s
-```
-
-Expected: the full kernel patch series applies without offset/reject files.
-
-- [ ] **Step 2: Add pinned IPQ9574 firmware packaging**
-
-Port only the IPQ9574 package stanza from kravasuper. Lock the firmware source to:
-
-```text
-commit: 2044a5b7e0da88a34c728a62e7f262b67c141739
-mirror hash: 281e3361ab20d3bcff78498dafaa3db9abce5440ea6bb20c83042812afd453e5
-package: ath11k-firmware-ipq9574
-firmware path: IPQ9574/hw1.0
-```
-
-Do not replace firmware sources for existing devices.
-
-- [ ] **Step 3: Add dependencies and calibration extraction**
-
-- Allow `kmod-ath11k-ahb` on `TARGET_qualcommbe` in `ath.mk`.
-- Allow `kmod-qrtr-smd` on `TARGET_qualcommbe` in `netsupport.mk`.
-- Add the required `CONFIG_QCOM_Q6V5_MPD=y` and `CONFIG_QRTR_SMD=m` target symbols without deleting current upstream symbols.
-- Add `11-ath11k-caldata` with a board-name case for `xiaomi,be7000`, extracting exactly `0x20000` bytes from ART offset `0x1000` into the IPQ9574 firmware location.
-- Keep the script no-op for every other board and shellcheck-compatible POSIX shell.
-
-- [ ] **Step 4: Validate integrated-radio source wiring**
-
-```bash
-git diff --check
-grep -F 'CONFIG_QCOM_Q6V5_MPD=y' target/linux/qualcommbe/config-6.18
-grep -F 'CONFIG_QRTR_SMD=m' target/linux/qualcommbe/config-6.18
-grep -F 'IPQ9574/hw1.0' package/firmware/ath11k-firmware/Makefile
-grep -F '2044a5b7e0da88a34c728a62e7f262b67c141739' package/firmware/ath11k-firmware/Makefile
-```
-
-Expected: required kernel symbols and pinned firmware package are present. Patch application and compilation are mandatory in Task 8.
-
-- [ ] **Step 5: Commit**
-
-```bash
-sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
-tools/be7000/verify-source.sh --full
-git diff --check
-git add package/firmware/ath11k-firmware package/kernel/mac80211 package/kernel/linux/modules/netsupport.mk target/linux/qualcommbe
-git commit -m "wifi: add IPQ9574 ath11k support for BE7000"
-```
-
-Expected: full guard now reports only missing external-radio/BDF or final-DTS items.
-
-## Task 5: Add external QCN9224 support with pinned board data
-
-**Files:**
-
-- Create: `package/kernel/mac80211/patches/ath12k/301-wifi-ath12k-allow-dt-board-id-override.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/302-wifi-ath12k-allow-dt-num-radios-override.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/303-wifi-ath12k-ignore-unsupported-direct-buffer-modules.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/304-wifi-ath12k-force-unique-qcn9274-qrtr-instance.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/305-wifi-ath12k-use-dt-mac-address.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/306-wifi-ath12k-use-fixed-memory-region-for-pci.patch`
-- Create: `package/kernel/mac80211/patches/ath12k/307-wifi-ath12k-avoid-duplicate-soc-debugfs-files.patch`
-- Modify: `package/firmware/ipq-wifi/Makefile`
-- Create: `target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath12k-caldata`
-
-- [ ] **Step 1: Import and rebase the seven ath12k patches**
-
-Restore only the named patches from `kravasuper/xiaomi_be7000`. Review that they implement the documented board-ID override, radio-count override, unsupported DBR skip, unique QRTR instance, DT MAC address, fixed PCI memory region, and duplicate debugfs fix. Reject unrelated debug or global behavior changes.
-
-- [ ] **Step 2: Download the BDF as a separate pinned asset**
-
-In `package/firmware/ipq-wifi/Makefile`, retain the official `PKG_SOURCE_URL` and add a separate OpenWrt `Download/xiaomi_be7000_qcn9224_bdf` block:
-
-```make
-FILE:=board-xiaomi_be7000.qcn9274
-URL:=https://raw.githubusercontent.com/kravasuper/firmware_qca-wireless/f6128066e7496aa0fb4beb32355c26b95d2d2381
-HASH:=82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4
-```
-
-Copy the downloaded file into `$(PKG_BUILD_DIR)` during `Build/Prepare`. Add `xiaomi_be7000` to `ALLWIFIBOARDS` and generate `ipq-wifi-xiaomi_be7000`. Keep the `.qcn9274` suffix because the driver installs this QCN9224 board file into `ath12k/QCN9274/hw2.0`.
-
-- [ ] **Step 3: Verify BDF provenance independently**
-
-```bash
-curl -fL \
-  -o /tmp/board-xiaomi_be7000.qcn9274 \
-  https://raw.githubusercontent.com/kravasuper/firmware_qca-wireless/f6128066e7496aa0fb4beb32355c26b95d2d2381/board-xiaomi_be7000.qcn9274
-test "$(wc -c < /tmp/board-xiaomi_be7000.qcn9274 | tr -d ' ')" -eq 227040
-test "$(shasum -a 256 /tmp/board-xiaomi_be7000.qcn9274 | awk '{print $1}')" = 82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4
-```
-
-Expected: both tests exit 0. Task 8 separately proves that OpenWrt's downloader obtains the same bytes under the filename declared by the `Download` block; never weaken the hash check.
-
-- [ ] **Step 4: Add external-radio calibration extraction**
-
-Add `11-ath12k-caldata` for `xiaomi,be7000`, extracting exactly `0x2d000` bytes from ART offset `0x65000` for the stock single-phy radio. Do not add a second-phy calibration path without matching hardware evidence.
-
-- [ ] **Step 5: Compile and commit**
-
-```bash
-sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath12k-caldata
-grep -F 'f6128066e7496aa0fb4beb32355c26b95d2d2381' package/firmware/ipq-wifi/Makefile
-grep -F '82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4' package/firmware/ipq-wifi/Makefile
-tools/be7000/verify-source.sh --full
-git diff --check
-git add package/firmware/ipq-wifi package/kernel/mac80211/patches/ath12k target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware
-git commit -m "wifi: add pinned QCN9224 board data support"
-```
-
-## Task 6: Enable both radios in DTS and finish the safe device profile
-
-**Files:**
-
-- Modify: `target/linux/qualcommbe/dts/ipq9574-be7000.dts`
-- Modify: `target/linux/qualcommbe/image/ipq95xx.mk`
-- Modify: `docs/be7000/source-lock.md`
-
-- [ ] **Step 1: Port only the final radio-related DTS nodes**
-
-From `kravasuper/xiaomi_be7000:target/linux/qualcommbe/dts/ipq9574-be7000.dts`, manually port:
-
-- reserved memory required by IPQ9574 WCSS and the external PCI radio;
-- the integrated `qcom,ipq9574-wifi` node with ART calibration and MAC references;
-- the enabled PCIe node for the external QCN9224 using the driver's `qcn9274` compatible ID;
-- `qcom,board-id = <0x02>`, one-radio override, fixed memory region, calibration, and MAC properties supported by the imported patches.
-
-Do not port `bootargs-append`, `rootfs_1`, NFC, boot-success, or factory installation nodes.
-
-- [ ] **Step 2: Finish package selection**
-
-Set the BE7000 `DEVICE_PACKAGES` to the minimal diagnostic set:
-
-```make
--uboot-envtools kmod-ath11k-ahb ath11k-firmware-ipq9574 \
-kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000 \
-kmod-qrtr-smd ethtool-full iperf3
-```
-
-Keep `DEVICE_DTS_CONFIG := config@al02-c6`. Do not enable LuCI, NFC, extra filesystems, VPN packages, acceleration experiments, or automated wireless configuration in this hardware-validation image.
-
-- [ ] **Step 3: Do not guess radio load ordering**
-
-Record in `docs/be7000/source-lock.md` that upstream comments report weak ath11k signal when ath11k initializes before ath12k, with a claimed improvement from ath12k-first plus about five seconds delay. Do not add a sleep or forced order in this build-only iteration: the exact need and timing must be measured at Gate C with repeated UART logs.
-
-- [ ] **Step 4: Run the complete source guard and profile invariants**
-
-```bash
-tools/be7000/verify-source.sh --full
-grep -F 'DEVICE_DTS_CONFIG := config@al02-c6' target/linux/qualcommbe/image/ipq95xx.mk
-grep -F 'qcom,ipq9574-wifi' target/linux/qualcommbe/dts/ipq9574-be7000.dts
-grep -F 'qcom,board-id = <0x02>' target/linux/qualcommbe/dts/ipq9574-be7000.dts
-! grep -Eq 'rootfs_1|bootargs.*rootfs|nfc' target/linux/qualcommbe/dts/ipq9574-be7000.dts
-```
-
-Expected: full guard passes for the first time and both radio definitions are present without install or NFC additions. DTS and driver compilation are mandatory in Task 8.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git diff --check
-git add target/linux/qualcommbe docs/be7000/source-lock.md
-git commit -m "qualcommbe: enable BE7000 radios without install path"
-```
-
-## Task 7: Add the reproducible Linux build pipeline
+## Task 3: Add the reproducible Linux builder before porting drivers
 
 **Files:**
 
 - Create: `feeds.conf.be7000`
-- Create: `configs/xiaomi_be7000_defconfig`
+- Create: `configs/xiaomi_be7000_initramfs_defconfig`
 - Create: `tools/be7000/Dockerfile`
 - Create: `tools/be7000/build.sh`
 - Create: `tools/be7000/in-container-build.sh`
 - Create: `tools/be7000/verify-artifacts.sh`
 - Modify: `docs/be7000/source-lock.md`
 
-- [ ] **Step 1: Pin every feed**
+- [ ] **Step 1: Pin feeds**
 
-Create `feeds.conf.be7000` using OpenWrt's `URL^commit` syntax:
+Create `feeds.conf.be7000`:
 
 ```text
 src-git packages https://git.openwrt.org/feed/packages.git^ebb7c18a5d50fee8e79b0ee3e604da1e7339914b
@@ -454,9 +281,9 @@ src-git telephony https://git.openwrt.org/feed/telephony.git^5d68d53c160a325ea9d
 src-git video https://git.openwrt.org/feed/video.git^a951381b6c58b9b1eb087f09c9a20cff4ffe8063
 ```
 
-- [ ] **Step 2: Add the minimal tracked defconfig**
+Verify each with `git ls-remote` once and record the object type and fetched commit in `source-lock.md`.
 
-`configs/xiaomi_be7000_defconfig` must select:
+- [ ] **Step 2: Add a deterministic diagnostic defconfig**
 
 ```text
 CONFIG_TARGET_qualcommbe=y
@@ -464,186 +291,455 @@ CONFIG_TARGET_qualcommbe_ipq95xx=y
 CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_xiaomi_be7000=y
 CONFIG_TARGET_ROOTFS_INITRAMFS=y
 CONFIG_TARGET_INITRAMFS_COMPRESSION_ZSTD=y
-CONFIG_DEVEL=y
+# CONFIG_TARGET_ROOTFS_SQUASHFS is not set
+# CONFIG_TARGET_ROOTFS_UBIFS is not set
+# CONFIG_USE_APK is not set
+# CONFIG_SIGNED_PACKAGES is not set
+# CONFIG_SIGNATURE_CHECK is not set
+CONFIG_JSON_OVERVIEW_IMAGE_INFO=y
+CONFIG_JSON_CYCLONEDX_SBOM=y
+CONFIG_REPRODUCIBLE_DEBUG_INFO=y
 CONFIG_BUILD_LOG=y
 ```
 
-Do not select `CONFIG_ALL`, `CONFIG_ALL_KMODS`, `CONFIG_ALL_NONSHARED`, or SDK/ImageBuilder outputs. Package selections belong in the device profile unless a config-only dependency is proven.
+Do not enable ccache, `CONFIG_ALL`, ImageBuilder, SDK, or release signing.
 
-- [ ] **Step 3: Build a pinned toolchain image**
+- [ ] **Step 3: Build the pinned arm64 container**
 
-`tools/be7000/Dockerfile` must:
-
-- use the exact Debian digest from the evidence table;
-- rewrite Debian and Debian Security sources to snapshot `20260713T000000Z` and disable `Check-Valid-Until` only for that frozen snapshot;
-- install current OpenWrt build prerequisites plus `ccache`, `device-tree-compiler`, `u-boot-tools`, `jq`, `rsync`, `zstd`, `file`, and CA certificates;
-- set locale to `C.UTF-8` and timezone to UTC;
-- contain no source code or secrets.
-
-Build it:
+The Dockerfile must use the locked digest and snapshot, install arm64 OpenWrt prerequisites plus `b4`, `device-tree-compiler`, `diffoscope`, `jq`, `rsync`, `shellcheck`, `u-boot-tools`, and `zstd`, set `TZ=UTC`/`LC_ALL=C.UTF-8`, and create an unprivileged `builder` user. Do not install `gcc-multilib` on arm64.
 
 ```bash
-docker build --platform linux/arm64 -t openwrt-be7000-builder:trixie-20260713 -f tools/be7000/Dockerfile .
+docker build --platform linux/arm64 --pull=false \
+  -t openwrt-be7000-builder:trixie-20260713 \
+  -f tools/be7000/Dockerfile tools/be7000
+docker image inspect openwrt-be7000-builder:trixie-20260713 --format '{{.Id}}'
 ```
 
-Expected: the final image is Linux arm64 and `dumpimage`, `dtc`, `git`, compilers, Python, `rsync`, and `zstd` are present.
+Record the resulting image ID in `source-lock.md`; a mutable tag alone is not an input lock.
 
-- [ ] **Step 4: Implement an unprivileged, case-sensitive build workspace**
+- [ ] **Step 4: Implement canonical-source and two-phase builds**
 
-`tools/be7000/build.sh` must:
+`build.sh` accepts `fetch|compile|all` and a run ID. It must:
 
-1. require a clean Git worktree unless `ALLOW_DIRTY=1` is explicit;
-2. run `tools/be7000/verify-source.sh --full` before Docker;
-3. create named Docker volumes for the Linux build tree and ccache, avoiding a macOS case-insensitive build directory;
-4. use a short root-owned sync phase to `rsync` the repository into the volume and set ownership;
-5. run `in-container-build.sh` as a non-root numeric user;
-6. export only final images/reports to `artifacts/be7000/`, then restore host ownership;
-7. never mount SSH agents, tokens, `$HOME`, `/dev`, or router backups.
+1. require a clean Git index/worktree;
+2. set `SOURCE_COMMIT=$(git rev-parse HEAD)` and `SOURCE_EPOCH=$(git show -s --format=%ct "$SOURCE_COMMIT")`, create a tar only from `git archive "$SOURCE_COMMIT"`, and pass both values as immutable container inputs;
+3. create a new build volume for each run and never mount host source as the build directory;
+4. mount only the canonical tar, `dl` cache for fetch, output directory, and no credentials/devices;
+5. run the fetch phase with network and the compile phase with `--network=none`;
+6. omit ccache entirely for attested runs.
 
-`in-container-build.sh` must:
+Inside the extracted archive there is deliberately no `.git`. `in-container-build.sh` must execute:
 
-1. copy `feeds.conf.be7000` to generated `feeds.conf`;
-2. run `./scripts/feeds update -a` and `./scripts/feeds install -a`;
-3. copy the tracked defconfig to `.config`, then run `make defconfig`;
-4. save the expanded `.config` into the report directory;
-5. run `make download -j8`, then `make -j"$(nproc)"`, retrying a failure once with `make -j1 V=s` while preserving both logs;
-6. call `verify-artifacts.sh` before export.
+```sh
+: "${SOURCE_COMMIT:?SOURCE_COMMIT is required}"
+: "${SOURCE_EPOCH:?SOURCE_EPOCH is required}"
+printf '%s\n' "$SOURCE_COMMIT" > source.commit
+printf '%s\n' "$SOURCE_EPOCH" > version.date
+test "$(./scripts/get_source_date_epoch.sh)" = "$SOURCE_EPOCH"
+test "$(make --no-print-directory val.SOURCE_DATE_EPOCH)" = "$SOURCE_EPOCH"
+cp feeds.conf.be7000 feeds.conf
+./scripts/feeds update -a
+./scripts/feeds install -a
+cp configs/xiaomi_be7000_initramfs_defconfig .config
+make defconfig
+make download -j8
+```
 
-Use `SOURCE_DATE_EPOCH` from the locked upstream base commit and pass it explicitly into the build container.
+The offline phase runs `make -j"$(nproc)" ${BE7000_MAKE_TARGETS:-world}`; on failure it records the log and repeats once with `make -j1 V=s ${BE7000_MAKE_TARGETS:-world}`, still with networking disabled. Intermediate tasks may set explicit targets, but attested runs use the default full build.
 
-- [ ] **Step 5: Add artifact verification**
+- [ ] **Step 5: Start artifact verification in a red state**
 
-`tools/be7000/verify-artifacts.sh` must fail unless it finds exactly one BE7000:
+`verify-artifacts.sh DIR` must fail unless there is exactly one BE7000 FIT and zero names matching:
 
-- `initramfs-uImage.itb`;
-- `sysupgrade.bin`;
-- kernel/package manifest and profile JSON;
-- expanded config and build logs.
+```text
+xiaomi_be7000.*(sysupgrade|factory|rootfs|\.ubi)
+```
 
-It must:
-
-- enforce the 24 MiB initramfs policy gate;
-- run `dumpimage -l` and require `config@al02-c6` plus the BE7000 DTB;
-- validate the sysupgrade tar and OpenWrt metadata without executing upgrade code;
-- assert the sysupgrade contains no `rootfs_1`, bootloader, MIBIB, ART, TRAINING, LICENSE, or bdata target;
-- write `SHA256SUMS`, `source-refs.txt`, `feeds-lock.txt`, `fit-report.txt`, and `sysupgrade-report.txt`;
-- create `DO-NOT-FLASH.txt` stating that installation is disabled and hardware is unverified.
-
-- [ ] **Step 6: Test script failure paths before a full build**
+It must also require the exact manifest, `profiles.json`, and CycloneDX output names, run `dumpimage -l`, extract the FIT FDT, and assert with `fdtget` that compatible contains `xiaomi,be7000`. It must reject `rootfs_1`, `linux,ubi`, and rootfs/UBI boot arguments in the decompiled FDT. It reports FIT size relative to 24 MiB without claiming that 24 MiB is U-Boot's limit.
 
 ```bash
 sh -n tools/be7000/build.sh tools/be7000/in-container-build.sh tools/be7000/verify-artifacts.sh
-tools/be7000/verify-artifacts.sh /tmp/nonexistent-be7000-artifacts
+! tools/be7000/verify-artifacts.sh /tmp/no-be7000-output
 ```
 
-Expected: syntax passes; verifier exits non-zero with a precise missing-artifact error.
+Expected: shell syntax passes; the empty-output test fails precisely.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 6: Commit the builder**
 
 ```bash
-git add feeds.conf.be7000 configs/xiaomi_be7000_defconfig tools/be7000 docs/be7000/source-lock.md
+git add feeds.conf.be7000 configs/xiaomi_be7000_initramfs_defconfig tools/be7000 docs/be7000/source-lock.md
 git diff --cached --check
-git commit -m "build: add reproducible BE7000 container pipeline"
+git commit -m "build: add pinned BE7000 initramfs builder"
 ```
 
-## Task 8: Produce and inspect the first build-only artifacts
+## Task 4: Make NAND observable but non-writable, then wire Ethernet
 
 **Files:**
 
-- Generated and ignored: `artifacts/be7000/**`
-- Create: `docs/be7000/build-verification.md`
+- Create: `target/linux/qualcommbe/patches-6.18/0800-mtd-qcomsmem-force-be7000-partitions-read-only.patch`
+- Create: `target/linux/qualcommbe/patches-6.18/0801-ubi-reject-attach-on-be7000-diagnostic-build.patch`
+- Modify: `target/linux/qualcommbe/dts/ipq9574-be7000.dts`
+- Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/01_leds`
+- Modify: `target/linux/qualcommbe/ipq95xx/base-files/etc/board.d/02_network`
+- Create: `tools/be7000/check-dtb.sh`
 
-- [ ] **Step 1: Run the clean build**
+- [ ] **Step 1: Add a BE7000-only MTD parser barrier**
 
-```bash
-git status --porcelain
-tools/be7000/build.sh
+Patch Linux 6.18 `drivers/mtd/parsers/qcomsmempart.c`: include `<linux/of.h>`, compute `const bool force_ro = of_machine_is_compatible("xiaomi,be7000");`, and after the stock attribute assignment apply:
+
+```c
+parts[j].mask_flags = pentry->attr;
+if (force_ro)
+	parts[j].mask_flags |= MTD_WRITEABLE;
 ```
 
-Expected: the first command is empty. The build completes in the Linux volume, the artifact verifier passes, and files appear only under ignored `artifacts/be7000/` plus OpenWrt's normal ignored build paths.
+Do not change partition names, offsets, lengths, SMEM/MIBIB parsing, or other machines. `CONFIG_MTD_PARTITIONED_MASTER` must remain unset, as it already is in OpenWrt's 6.18 generic config.
 
-- [ ] **Step 2: Inspect reports independently**
+- [ ] **Step 2: Reject every UBI attach path on this diagnostic machine**
+
+Patch Linux 6.18 `drivers/mtd/ubi/build.c` at the start of `ubi_attach_mtd_dev()`:
+
+```c
+if (of_machine_is_compatible("xiaomi,be7000")) {
+	pr_err("ubi: attach disabled on Xiaomi BE7000 diagnostic initramfs\n");
+	return -EPERM;
+}
+```
+
+This blocks command-line, DT-notifier, and userspace-control attachment. It is a diagnostic safety patch, not an upstreamable production design.
+
+- [ ] **Step 3: Port only proven wired-board facts**
+
+Use the PR DTS, production inventory, and the DD-WRT DTS only as cross-checks. Keep runtime `qcom,smem-part` partition discovery; do not hardcode a second rootfs. Add the QCA8084/QXGMII topology, GPIOs, aliases, keys, and nvmem MAC cells only where two sources agree.
+
+Enforce these IPQ9554 invariants in `check-dtb.sh`:
+
+```text
+compatible includes xiaomi,be7000
+no enabled PCS1 node
+no enabled UNIPHY1 node
+one WAN and three LAN labels
+no rootfs_1
+no linux,ubi compatible
+no rootfs or ubi bootarg
+ART/calibration source remains read-only
+```
+
+Do not import the experimental QCA8084 clock-force, LED, or EEE patches. Those become separate future fixes only after a repeatable Gate C fault.
+
+- [ ] **Step 4: Commit the NAND-safe wired candidate**
+
+```bash
+git add target/linux/qualcommbe tools/be7000/check-dtb.sh
+git diff --cached --check
+git commit -m "qualcommbe: add read-only BE7000 wired baseline"
+```
+
+- [ ] **Step 5: Compile the committed kernel/DTS checkpoint**
+
+```bash
+tools/be7000/build.sh fetch ethernet
+BE7000_MAKE_TARGETS=target/linux/compile tools/be7000/build.sh compile ethernet
+tools/be7000/check-dtb.sh artifacts/be7000/ethernet
+! tools/be7000/verify-source.sh --full
+```
+
+Expected: the committed kernel patch series applies, DTS compiles, MTD/UBI barriers are present, and the full gate fails only for radio/final components. Fix a compile failure in a new narrow commit before advancing.
+
+## Task 5: Port the integrated IPQ9574 WCSS/ath11k series coherently
+
+**Files:**
+
+- Create: `target/linux/qualcommbe/patches-6.18/07xx-*.patch`
+- Create: `package/kernel/mac80211/patches/ath11k/95x-*.patch`
+- Modify: `package/firmware/ath11k-firmware/Makefile`
+- Modify: `package/kernel/mac80211/ath.mk`
+- Modify: `package/kernel/linux/modules/netsupport.mk`
+- Modify: `target/linux/qualcommbe/config-6.18`
+- Create: `target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata`
+- Modify: `docs/be7000/source-lock.md`
+
+- [ ] **Step 1: Materialize and hash the complete primary-source series**
+
+In a disposable directory run `b4 am` for the ath11k v2 0/2 cover and remoteproc v2 0/9 cover listed in Task 1. Follow the explicit dependency links from the ath11k cover. Record every Message-ID and raw patch SHA-256 before editing.
+
+Expected: the ledger can account for bindings, WCSS clocks/power/remoteproc, and ath11k hardware support. If any dependency is missing or the original series still produces unresolved `dtbs_check` warnings, stop this task and document the exact warning; do not fill the gap from a bulk vendor tree.
+
+- [ ] **Step 2: Adapt the series to OpenWrt 6.18 without the unsafe IOMMU patch**
+
+Preserve authorship and `Link:` trailers. Use OpenWrt's existing `150-ath_iommu_paging_domain_revert.patch` API consistently. Never import `951-wifi-ath11k-use-iommu-paging-domain-allocator.patch`: Linux 6.18 returns `ERR_PTR`, while that patch tests only NULL.
+
+Do not require `CONFIG_QCOM_Q6V5_MPD=y`. Retain the target's existing `CONFIG_QCOM_Q6V5_WCSS=y`; add `CONFIG_QRTR_SMD=m` only if the compiled remoteproc graph and module dependency prove it is required.
+
+- [ ] **Step 3: Pin the integrated firmware independently**
+
+Package only `IPQ9574/hw1.0` from:
+
+```text
+commit: 2044a5b7e0da88a34c728a62e7f262b67c141739
+mirror hash: 281e3361ab20d3bcff78498dafaa3db9abce5440ea6bb20c83042812afd453e5
+package: ath11k-firmware-ipq9574
+```
+
+Verify the immutable commit exists and inspect its license before adding it to the image.
+
+- [ ] **Step 4: Gate calibration by hardware identity**
+
+The candidate integrated ART extraction is `0x20000` bytes from offset `0x1000`. Implement it only after `source-lock.md` records matching production QWRT/ART evidence, exact PCB/SKU, ART partition hash/size, and `cpu_type`. The hotplug script must fail closed for an unknown hardware revision and must never contain calibration bytes in Git.
+
+- [ ] **Step 5: Commit the coherent integrated-radio candidate**
+
+```bash
+sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
+! git grep -n '951-wifi-ath11k-use-iommu\|CONFIG_QCOM_Q6V5_MPD=y' -- \
+  package/kernel/mac80211 target/linux/qualcommbe
+git diff --check
+git add package/firmware/ath11k-firmware package/kernel/mac80211 package/kernel/linux/modules/netsupport.mk target/linux/qualcommbe docs/be7000/source-lock.md
+git commit -m "wifi: port reviewed IPQ9574 WCSS and ath11k support"
+```
+
+- [ ] **Step 6: Compile the right package boundaries from that commit**
+
+```bash
+tools/be7000/build.sh fetch ath11k
+BE7000_MAKE_TARGETS='target/linux/compile package/kernel/mac80211/compile' \
+  tools/be7000/build.sh compile ath11k
+```
+
+Expected: both targets compile with networking disabled. `make target/linux/prepare` alone is not an ath11k test. Fix a failure in a new narrow commit and rerun from a fresh volume.
+
+## Task 6: Add the external radio from the current driver outward
+
+**Files:**
+
+- Modify: `package/firmware/ipq-wifi/Makefile`
+- Create: `target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath12k-caldata`
+- Modify: `target/linux/qualcommbe/dts/ipq9574-be7000.dts`
+- Create: `docs/be7000/ath12k-evidence.md`
+
+- [ ] **Step 1: Package the pinned BDF with the standard ath12k driver**
+
+Add exactly:
+
+```make
+define Download/xiaomi_be7000_qcn9224_bdf
+  FILE:=board-xiaomi_be7000.qcn9274
+  URL:=https://raw.githubusercontent.com/kravasuper/firmware_qca-wireless/f6128066e7496aa0fb4beb32355c26b95d2d2381
+  HASH:=82f365f1b873436adc1d05bbc66255348b6d01ae177c08c3165bb886608f50f4
+endef
+$(eval $(call Download,xiaomi_be7000_qcn9224_bdf))
+
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	$(CP) $(DL_DIR)/board-xiaomi_be7000.qcn9274 \
+		$(PKG_BUILD_DIR)/board-xiaomi_be7000.qcn9274
+endef
+```
+
+Add `xiaomi_be7000` to `ALLWIFIBOARDS` and generate `ipq-wifi-xiaomi_be7000`. Keep the `.qcn9274` suffix because Linux installs it to `ath12k/QCN9274/hw2.0`. The SBOM entry remains `NOASSERTION`, and artifacts containing it are not publicly published.
+
+- [ ] **Step 2: Add only evidence-backed DTS and calibration data**
+
+Enable the standard PCI `17cb:1109` path and standard QCN9274 firmware package first. The candidate calibration is `0x2d000` bytes from ART offset `0x65000`; apply the same SKU/ART/cpu_type/fail-closed requirements as Task 5.
+
+Do not add custom board-ID, radio-count, DBR, QRTR-instance, DT-MAC, fixed-memory, or duplicate-debugfs patches in this baseline.
+
+- [ ] **Step 3: Record an explicit decision for patches 301–307**
+
+Create a table with one row per experimental patch and these admission tests:
+
+| Patch class | Required evidence before import |
+|---|---|
+| board-ID / number of radios | QMI/UART log shows the stock value is rejected |
+| unsupported DBR module | repeatable DBR initialization failure with module identifier |
+| QRTR instance | collision shown in QRTR service inventory |
+| DT MAC | standard nvmem/firmware MAC path demonstrably fails |
+| fixed PCI memory | reserved-memory allocation failure; patch must be BE7000-compatible-gated or use a reviewed binding |
+| duplicate debugfs | current OpenWrt source lacks the upstream fix and reproduces the duplicate |
+
+Each admitted fix receives its own commit and compile test. Do not import the seven patches as a bundle.
+
+- [ ] **Step 4: Commit the current-driver candidate**
+
+```bash
+sh -n target/linux/qualcommbe/ipq95xx/base-files/etc/hotplug.d/firmware/11-ath12k-caldata
+git diff --check
+git add package/firmware/ipq-wifi target/linux/qualcommbe docs/be7000/ath12k-evidence.md
+git commit -m "wifi: add pinned BE7000 external-radio board data"
+```
+
+- [ ] **Step 5: Compile the current-driver baseline from that commit**
+
+```bash
+tools/be7000/build.sh fetch ath12k
+BE7000_MAKE_TARGETS='package/firmware/ipq-wifi/compile package/kernel/mac80211/compile' \
+  tools/be7000/build.sh compile ath12k
+```
+
+Expected: OpenWrt's downloader verifies the BDF hash and both packages compile offline. Any runtime workaround remains excluded until Gate C evidence exists.
+
+## Task 7: Finish DTS and prove the artifact is non-flashable
+
+**Files:**
+
+- Modify: `target/linux/qualcommbe/dts/ipq9574-be7000.dts`
+- Modify: `target/linux/qualcommbe/image/ipq95xx.mk`
+- Modify: `tools/be7000/verify-source.sh`
+- Modify: `tools/be7000/verify-artifacts.sh`
+
+- [ ] **Step 1: Complete the minimal diagnostic DTS**
+
+Add only reserved-memory/radio nodes required by the compiled primary-source drivers. Keep `config@al02-c6` explicitly provisional. Do not force ath12k-first ordering or add a five-second sleep; Gate C UART/QMI timing must prove any ordering requirement.
+
+The device packages may include:
+
+```make
+DEVICE_PACKAGES := -mtd -ubi-utils -uboot-envtools \
+	kmod-ath11k-ahb ath11k-firmware-ipq9574 \
+	kmod-ath12k ath12k-firmware-qcn9274 ipq-wifi-xiaomi_be7000 \
+	ethtool-full iperf3
+```
+
+Keep `IMAGES :=` after all inherited macros.
+
+- [ ] **Step 2: Require exact artifact names and extracted-FDT facts**
+
+The verifier must require:
+
+```text
+openwrt-qualcommbe-ipq95xx-xiaomi_be7000-initramfs-uImage.itb
+openwrt-qualcommbe-ipq95xx-xiaomi_be7000.manifest
+profiles.json
+openwrt-qualcommbe-ipq95xx-xiaomi_be7000.bom.cdx.json
+```
+
+It must fail on a second BE7000 FIT or any BE7000 sysupgrade/factory/UBI/rootfs output. Use `dumpimage` to locate and extract the FDT, then use `fdtget`/`dtc` rather than grepping FIT bytes. Require `config@al02-c6`, `xiaomi,be7000`, both NAND barriers in the built patch/config reports, no write tools in the package manifest, and no UBI/rootfs boot path.
+
+- [ ] **Step 3: Commit the complete source candidate before a preflight build**
 
 ```bash
 tools/be7000/verify-source.sh --full
-tools/be7000/verify-artifacts.sh artifacts/be7000
-shasum -a 256 -c artifacts/be7000/SHA256SUMS
-grep -F 'config@al02-c6' artifacts/be7000/fit-report.txt
-grep -F 'installation is disabled' artifacts/be7000/DO-NOT-FLASH.txt
-git status --short
+git diff --check
+git add target/linux/qualcommbe tools/be7000
+git commit -m "qualcommbe: complete BE7000 diagnostic initramfs source"
 ```
 
-Expected: all checks pass; Git shows no generated binaries.
+Expected: the worktree is clean so `git archive HEAD` includes every source change and no uncommitted file can leak into the build.
 
-- [ ] **Step 3: Record exact results without making hardware claims**
+- [ ] **Step 4: Produce a clean offline preflight build**
 
-Write `docs/be7000/build-verification.md` with:
+```bash
+tools/be7000/build.sh fetch preflight
+tools/be7000/build.sh compile preflight
+tools/be7000/verify-source.sh --full
+tools/be7000/verify-artifacts.sh artifacts/be7000/preflight
+sha256sum -c artifacts/be7000/preflight/SHA256SUMS
+```
 
-- source, feed, Docker image, and artifact SHA-256 values;
-- image sizes and the 24 MiB policy result;
-- successful DTS/kernel/package/FIT/metadata checks;
-- warnings or compiler diagnostics retained in logs;
-- explicit `not tested on hardware` results for LAN, WAN, radios, thermals, watchdog, TFTP, recovery, and installation;
-- the next gate: acquire a spare BE7000 and genuine 1.8 V UART hardware.
+The full build must compile the target kernel, mac80211 packages, and image with networking disabled. Run the kernel's `dtbs_check` for the exact BE7000 DTB and every modified binding from the same build tree. Zero unresolved new warnings are allowed; suppressions require an upstream reference and their own review.
 
-- [ ] **Step 4: Commit the report**
+If it fails, fix the source in a new narrow commit and repeat with a new preflight run ID. Do not call this build reproducible; Task 8 deliberately performs both attested builds from one later, clean commit.
+
+## Task 8: Prove reproducibility and add non-publishing CI
+
+**Files:**
+
+- Create: `tools/be7000/compare-builds.sh`
+- Create: `.github/workflows/be7000-static.yml`
+- Create: `.github/workflows/be7000-build.yml`
+- Create: `docs/be7000/build-verification.md`
+
+- [ ] **Step 1: Add comparison logic and split non-publishing CI**
+
+`compare-builds.sh run1 run2` must compare SHA-256 for the FIT, manifest, `profiles.json`, CycloneDX SBOM, expanded `.config`, and material-provenance file. On mismatch it must preserve both files and run `diffoscope` without declaring success.
+
+`be7000-static.yml` runs shellcheck, source guard, profile-output guard, patch applicability, and DTS source checks on a standard GitHub runner.
+
+`be7000-build.yml` runs on a self-hosted or documented larger arm64 runner with sufficient disk. It performs two fresh-volume builds and comparison. It uploads private diagnostic logs/checksums only; it must not create a release or publish the BDF-bearing FIT while license is `NOASSERTION`.
+
+- [ ] **Step 2: Commit the attestation tooling before either build**
+
+```bash
+sh -n tools/be7000/compare-builds.sh
+git add tools/be7000/compare-builds.sh .github/workflows/be7000-static.yml .github/workflows/be7000-build.yml
+git diff --cached --check
+git commit -m "build: add BE7000 reproducibility gates"
+git status --porcelain
+```
+
+Expected: the final command is empty. Record this exact commit as the reproducibility source commit.
+
+- [ ] **Step 3: Build twice from that one commit in independent volumes**
+
+Use two new run IDs, build volumes, source extractions, and output directories; reuse only the content-addressed download cache.
+
+```bash
+tools/be7000/build.sh fetch run1
+tools/be7000/build.sh compile run1
+tools/be7000/build.sh fetch run2
+tools/be7000/build.sh compile run2
+```
+
+Both compile phases must have `--network=none`, no ccache, and the same source commit, epoch, container ID, feed commits, configuration, and downloads.
+
+- [ ] **Step 4: Compare byte-for-byte and write the factual report**
+
+```bash
+tools/be7000/compare-builds.sh artifacts/be7000/run1 artifacts/be7000/run2
+tools/be7000/verify-artifacts.sh artifacts/be7000/run1
+tools/be7000/verify-artifacts.sh artifacts/be7000/run2
+```
+
+Expected: all named subjects match. Reproducibility cannot be claimed from one build or from two builds sharing a writable source/build volume. Create `build-verification.md` with the exact source/feed/container IDs, hashes, sizes, schema/FIT results, retained warnings, and `not tested on hardware` for every hardware field.
+
+- [ ] **Step 5: Commit the reproducibility report**
 
 ```bash
 git add docs/be7000/build-verification.md
 git diff --cached --check
-git commit -m "docs: record BE7000 build-only verification"
+git commit -m "docs: record reproducible BE7000 initramfs build"
 ```
 
-## Task 9: Final audit, push, and stop at the hardware gate
+## Task 9: Final source audit and stop at Gate B
 
 **Files:**
 
-- Modify: `docs/superpowers/specs/2026-07-16-xiaomi-be7000-openwrt-design.md`
 - Create: `docs/be7000/README.md`
+- Modify: `docs/superpowers/specs/2026-07-16-xiaomi-be7000-openwrt-design.md`
+- Modify: `docs/be7000/build-verification.md`
 
-- [ ] **Step 1: Add a concise operator entry point**
+- [ ] **Step 1: Write the operator entry point**
 
-`docs/be7000/README.md` must link the design, this plan, source lock, and build report. It must give only build/verification commands and explicitly omit flashing commands.
+Link the design, plan, research audit, source lock, ath12k evidence, and build report. Include only build/verify commands. Do not include a flash command, `sysupgrade`, U-Boot write command, or production-router procedure.
 
-- [ ] **Step 2: Reconcile design and implementation**
-
-Update the design only for proven build-time facts. Preserve the Gate B/C/D requirements and the prohibition on touching the production router.
-
-- [ ] **Step 3: Run the final audit**
+- [ ] **Step 2: Run the final forbidden-capability and provenance audit**
 
 ```bash
 tools/be7000/verify-source.sh --full
-tools/be7000/verify-artifacts.sh artifacts/be7000
+tools/be7000/verify-artifacts.sh artifacts/be7000/run1
+tools/be7000/compare-builds.sh artifacts/be7000/run1 artifacts/be7000/run2
 git diff --check
-git log --oneline --decorate 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf..HEAD
-git diff --name-status 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf..HEAD
+! git grep -n -E 'rootfs_1|Device/UbiFit|xiaomi_be7000.*sysupgrade|nand_do_upgrade|fw_setenv' -- \
+  target/linux/qualcommbe/dts/ipq9574-be7000.dts \
+  target/linux/qualcommbe/image/ipq95xx.mk \
+  target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh
+git log --oneline 9e43544bc6ecea0e472ee6cc1bdf1e44ff199cdf..HEAD
 git status --short --branch
 ```
 
-Expected:
+Expected: the guards and two-build comparison pass; the grep returns no BE7000 capability hit; commits are narrow; generated artifacts remain ignored; no router state changed.
 
-- all source and artifact guards pass;
-- no forbidden install/slot/environment/NFC/tuning path is present;
-- commits remain narrow and reviewable;
-- the worktree is clean;
-- no hardware or external infrastructure state has changed.
+- [ ] **Step 3: Reconcile claims with evidence and commit**
 
-- [ ] **Step 4: Commit and push the review branch**
+Only build-time facts may be marked passed. Gate B remains blocked on a spare BE7000, verified fixed 1.8 V UART/level translator, raw+OOB+logical backups, U-Boot memory map, TFTP rehearsal, and recovery rehearsal.
 
 ```bash
-git add docs/be7000/README.md docs/superpowers/specs/2026-07-16-xiaomi-be7000-openwrt-design.md
+git add docs/be7000/README.md docs/be7000/build-verification.md docs/superpowers/specs/2026-07-16-xiaomi-be7000-openwrt-design.md
 git diff --cached --check
-git commit -m "docs: hand off BE7000 build-only port"
+git commit -m "docs: hand off BE7000 initramfs research build"
 git push origin codex/be7000-port
 ```
 
-Expected: branch is pushed to `gentslava/openwrt`; no PR is opened and no firmware is published as a release unless the user separately requests it.
-
 ## Stop condition
 
-Implementation ends after Task 9. The next action is not a production-router experiment. It is either:
-
-1. obtain a spare BE7000, a genuine 1.8 V UART, complete per-device backups, and rehearse U-Boot/TFTP recovery; or
-2. continue source-only rebase/review work while waiting for spare hardware.
-
-Any request to boot or install an image is a new, explicit operation requiring a fresh recovery audit and user authorization.
+Stop after Task 9. The next safe action is to acquire a spare BE7000 and genuine fixed 1.8 V UART hardware, validate backups and U-Boot/TFTP recovery, then perform a passive-console and RAM-only Gate B/C run. An installed `sysupgrade` with a preserved slot is not designed here because the production layout exposes no verified spare rootfs and OpenWrt NAND fallback would otherwise target the only visible `rootfs`.
