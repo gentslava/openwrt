@@ -1,0 +1,31 @@
+Subject: [PATCH] net: ethernet: qualcomm: EDMA: select the TX queue by flow
+
+Packets belonging to the same TCP flow can be sent from different CPUs.
+The current selection maps them to independent EDMA rings, which may
+complete transmission in a different order.
+
+Use the skb flow hash to select a queue. A flow stays on one ring while
+the number of TX queues is unchanged. Packets without a hash use queue 0.
+
+On IPQ9554, this change took the median from 19,977 TCP retransmissions
+to zero in six four-stream router-to-LAN tests at 2.5 Gbit/s.
+
+OpenAI Codex assisted with the patch and analysis.
+
+---
+--- a/drivers/net/ethernet/qualcomm/ppe/edma_port.c
++++ b/drivers/net/ethernet/qualcomm/ppe/edma_port.c
+@@ -84,11 +84,8 @@
+ 						 __maybe_unused struct sk_buff *skb,
+ 				__maybe_unused struct net_device *sb_dev)
+ {
+-	int cpu = get_cpu();
+-
+-	put_cpu();
+-
+-	return cpu;
++	/* Keep packets of a flow on the same EDMA transmit ring. */
++	return skb_get_hash(skb) % READ_ONCE(netdev->real_num_tx_queues);
+ }
+ 
+ static int edma_port_open(struct net_device *netdev)
