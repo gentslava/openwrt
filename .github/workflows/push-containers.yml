@@ -10,6 +10,7 @@ on:
       - 'toolchain/**'
     branches-ignore:
       - master
+      - ci/ath12k-aql-upstream139-v2
 
 permissions:
   contents: read

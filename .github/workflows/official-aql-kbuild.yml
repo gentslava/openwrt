@@ -1,0 +1,132 @@
+name: Official ath12k AQL Kbuild
+
+on:
+  push:
+    branches:
+      - ci/ath12k-aql-upstream139-v2
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-ath12k-aql-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_BASE: 9fdf81defe107103244874a1fda6f8c7ed5070e1
+  SOURCE_HEAD: 24c6eb8cd65b655ee464c145d05b48b1e8f3bcd4
+  AQL_PATCH_SHA256: febf9713379f0403a4fcd026f8cb9f65b9fa0befe7b1c26f82e526702ff46be2
+  LLVM_BPF_FILENAME: llvm-bpf-22.1.3.Linux-x86_64.tar.zst
+  LLVM_BPF_SHA256: 34b223b3e89f55eb3f680c214a22795ae8b80e0a98bee6162cf5cc90b110dc13
+
+jobs:
+  official-kbuild:
+    if: github.repository == 'gentslava/openwrt' && github.ref == 'refs/heads/ci/ath12k-aql-upstream139-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout exact CI source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify PR source and CI-only delta
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          python3 .github/scripts/aql-source-gate.py provenance
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib \
+            gettext git libncurses-dev libssl-dev python3 python3-setuptools \
+            python3-pyelftools rsync swig unzip zlib1g-dev file wget curl libelf-dev \
+            patch diffutils quilt subversion time kmod zstd
+          # Hosted runner SDKs are unrelated to this isolated OpenWrt build.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h . | tee artifacts/disk-before.log
+
+      - name: Configure official IPQ9570 and QCN9274 profile
+        id: config
+        run: |
+          set -euo pipefail
+          cat > .config <<'CONFIG'
+          CONFIG_TARGET_qualcommbe=y
+          CONFIG_TARGET_qualcommbe_ipq95xx=y
+          CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_8devices_kiwi-dvk=y
+          CONFIG_PACKAGE_kmod-ath12k=y
+          CONFIG_PACKAGE_MAC80211_DEBUGFS=y
+          CONFIG_PACKAGE_MAC80211_TRACING=y
+          CONFIG_PACKAGE_MAC80211_MESH=y
+          CONFIG_ATH12K_THERMAL=y
+          CONFIG_BUILD_LOG=y
+          CONFIG
+          cp .config artifacts/config.seed
+          make defconfig 2>&1 | tee artifacts/defconfig.log
+          python3 .github/scripts/aql-source-gate.py config
+
+      - name: Restore pinned LLVM only if the resolved profile needs it
+        if: steps.config.outputs.need_bpf == 'true'
+        id: bpf-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/${{ env.LLVM_BPF_FILENAME }}
+          key: be7000-llvm-bpf-${{ env.LLVM_BPF_SHA256 }}
+
+      - name: Verify pinned LLVM or select verified OpenWrt source build
+        if: steps.config.outputs.need_bpf == 'true'
+        id: llvm
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/aql-source-gate.py llvm
+          make defconfig 2>&1 | tee artifacts/defconfig-llvm.log
+          python3 .github/scripts/aql-source-gate.py config
+
+      - name: Save only the verified LLVM archive
+        if: steps.llvm.outputs.verified == 'true' && steps.bpf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/${{ env.LLVM_BPF_FILENAME }}
+          key: be7000-llvm-bpf-${{ env.LLVM_BPF_SHA256 }}
+
+      - name: Record final configuration and download verified sources
+        run: |
+          set -euo pipefail
+          cp .config artifacts/config.full
+          ./scripts/diffconfig.sh > artifacts/config.diff
+          make -j4 download V=s 2>&1 | tee artifacts/download.log
+
+      - name: Build matching tools, toolchain and kernel
+        run: |
+          set -euo pipefail
+          jobs="$(nproc)"
+          make -j"$jobs" tools/install V=sc 2>&1 | tee artifacts/tools.log
+          make -j"$jobs" toolchain/install V=sc 2>&1 | tee artifacts/toolchain.log
+          make -j"$jobs" target/linux/compile V=sc 2>&1 | tee artifacts/kernel.log
+
+      - name: Prepare normal mac80211 stack and verify all 14 source hashes
+        run: |
+          set -euo pipefail
+          make -j1 package/kernel/mac80211/prepare V=sc 2>&1 | tee artifacts/mac80211-prepare.log
+          python3 .github/scripts/aql-source-gate.py prepared
+
+      - name: Compile mac80211, ath12k common and Wi-Fi 7 modules
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" package/kernel/mac80211/compile V=sc 2>&1 | tee artifacts/mac80211-compile.log
+          python3 .github/scripts/aql-source-gate.py modules
+
+      - name: Upload logs and exact compile provenance
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: official-aql-kbuild-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
