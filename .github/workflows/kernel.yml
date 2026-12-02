@@ -19,6 +19,7 @@ on:
       - 'target/linux/**'
     branches-ignore:
       - master
+      - ci/ath12k-aql-upstream139
   workflow_dispatch:
 
 permissions:

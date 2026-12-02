@@ -1,0 +1,20 @@
+{
+  "source_base": "9fdf81defe107103244874a1fda6f8c7ed5070e1",
+  "patch_sha256": "febf9713379f0403a4fcd026f8cb9f65b9fa0befe7b1c26f82e526702ff46be2",
+  "files": {
+    "drivers/net/wireless/ath/ath12k/core.h": "235479f9f7027bb39bb199558b786a5c5a6d74a8a1393b079a10db7ef209993e",
+    "drivers/net/wireless/ath/ath12k/dp.c": "df034a0076dbec85dbce0efdbc8d7c8fc2db6c46ebf91733c85fd6c5525c8187",
+    "drivers/net/wireless/ath/ath12k/dp.h": "62f66705058b1f7668f957fb38e882695eb51045cfbf7cce83d0cca8bd792444",
+    "drivers/net/wireless/ath/ath12k/dp_peer.c": "2541a2dbeb50f9ba10f1fec022db04ad9aee120a11d0927e266bf9972377ffd6",
+    "drivers/net/wireless/ath/ath12k/dp_tx.c": "b2168900496c8d905288c6e3ee4f0b06417fd8cb7beb307142604c51aa697198",
+    "drivers/net/wireless/ath/ath12k/dp_tx.h": "f268dd9e8166e549b675dea3bbcde2488ee4d91f6a608e16ecca304bcea3150b",
+    "drivers/net/wireless/ath/ath12k/hal.c": "fa5990c338517bef0a8ec695b8ee7f5399abc52a8530c6a5f86670f92a4eb1fa",
+    "drivers/net/wireless/ath/ath12k/hw.h": "c5254ec3c63e22125fc01208cc82972ad0e4470604222cffbe86a253f4f897ec",
+    "drivers/net/wireless/ath/ath12k/mac.c": "108d75eab728b248ecba1d900f1d882989311d04923a9b5e1f7aab5993e280d9",
+    "drivers/net/wireless/ath/ath12k/wifi7/dp.c": "e0495be550b130cb6d39192c75ea92b0077ccd2faf2c3fcc55eaa642b990eeb1",
+    "drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c": "70a8f2f422fc7a5396838fd5237443876c39164d43fe724c288e91c3c7c8c9b8",
+    "drivers/net/wireless/ath/ath12k/wifi7/dp_tx.h": "f79a9fd8e8de4dae600f3332382c8528542c9f7074f8b9458e4051f6e5c17db3",
+    "drivers/net/wireless/ath/ath12k/wifi7/hw.c": "42806ecc2f013483e379cf7d92434711a53961446048ed7b56922a4d259689e1",
+    "drivers/net/wireless/ath/ath12k/wifi7/hw.h": "e7b3240c725939f8766fe09609cbb22aa6bfe13d535f73d323973abe2b3294cc"
+  }
+}

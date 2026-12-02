@@ -11,6 +11,7 @@ on:
       - 'toolchain/**'
     branches-ignore:
       - master
+      - ci/ath12k-aql-upstream139
 
 permissions:
   contents: read
